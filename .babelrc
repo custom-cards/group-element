@@ -9,19 +9,26 @@
         }
       }
     ],
-    ["minify"]
+    [
+      "minify"
+    ]
   ],
   "comments": false,
   "plugins": [
     [
       "@babel/plugin-proposal-decorators",
-      { "legacy": true }
+      {
+        "legacy": true
+      }
     ],
     [
       "@babel/plugin-proposal-class-properties",
-      { "loose": true }
+      {
+        "loose": true
+      }
     ],
-    ["@babel/plugin-transform-template-literals"],
-    ["iife-wrap"]
+    [
+      "@babel/plugin-transform-template-literals"
+    ]
   ]
 }
