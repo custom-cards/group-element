@@ -430,6 +430,7 @@ customElements.define(
       const wasActive = Boolean(this._dragEditorSession);
       this._dragEditorSession = detail.sessionId;
       this._nestedSelected = detail.selected;
+      this._nestedHovered = detail.hovered;
       if (!wasActive) {
         window.addEventListener("pointerdown", this._nestedPointerDown, true);
         window.addEventListener("pointermove", this._nestedPointerMove, true);
@@ -481,6 +482,7 @@ customElements.define(
       this._nestedDragPress = undefined;
       this._dragEditorSession = undefined;
       this._nestedSelected = undefined;
+      this._nestedHovered = undefined;
       this._suppressNestedClick = false;
       this.clearNestedEditingMarks();
     }
@@ -508,6 +510,10 @@ customElements.define(
           outline: 2px solid var(--primary-color) !important;
           outline-offset: 2px !important;
         }
+        .group-element-editing-child.group-element-list-hovered {
+          outline: 2px solid var(--primary-color) !important;
+          outline-offset: 2px !important;
+        }
         @media (hover: hover) {
           .group-element-editing-child:hover {
             outline: 1px dashed var(--primary-color) !important;
@@ -522,6 +528,12 @@ customElements.define(
 
       this.getNestedTargets().forEach(target => {
         target.element.classList.add("group-element-editing-child");
+        target.element.classList.toggle(
+          "group-element-list-hovered",
+          Boolean(this._nestedHovered &&
+            this._nestedHovered.collection === target.collection &&
+            this._nestedHovered.index === target.index)
+        );
         target.element.classList.toggle(
           "group-element-movable",
           Boolean(this.getDragAxes(target.config))
@@ -544,6 +556,7 @@ customElements.define(
           "group-element-editing-child",
           "group-element-movable",
           "group-element-dragging",
+          "group-element-list-hovered",
           "group-element-selected"
         );
       });
@@ -590,11 +603,52 @@ customElements.define(
 
     findNestedTarget(event) {
       const targets = this.getNestedTargets();
-      for (const node of event.composedPath()) {
+      const path = event.composedPath();
+      for (const node of path) {
+        // A child's elements container is mounted beside its hotspot.
+        const owner = node && node._groupElementOwner;
+        const child = owner && targets.find(item => item.element === owner);
+        if (child) {
+          const nested = owner.findNestedTarget(event);
+          if (nested && ["elements", "toggle_area_elements"].includes(nested.collection)) {
+            return {
+              ...child,
+              config: { type: "group" },
+              descendants: [nested, ...(nested.descendants || [])].map(
+                ({ collection, index }) => ({ collection, index })
+              )
+            };
+          }
+          return { ...child, config: { type: "group" } };
+        }
         const target = targets.find(item => item.element === node);
         if (target) {
+          if (
+            target.element.tagName === "GROUP-ELEMENT" &&
+            !target.element._dragEditorSession
+          ) {
+            const nested = target.element.findNestedTarget(event);
+            if (nested && ["elements", "toggle_area_elements"].includes(nested.collection)) {
+              return {
+                ...target,
+                config: { type: "group" },
+                descendants: [
+                  { collection: nested.collection, index: nested.index },
+                  ...(nested.descendants || [])
+                ]
+              };
+            }
+          }
           return target;
         }
+      }
+      if (event.composedPath().includes(this)) {
+        return {
+          collection: "group",
+          config: { type: "group" },
+          element: this,
+          root: this
+        };
       }
       return undefined;
     }
@@ -608,11 +662,16 @@ customElements.define(
 
     shouldDeferToNestedGroup(event, target) {
       const path = event.composedPath();
-      const targetIndex = path.indexOf(target.element);
+      const targetIndex = path.findIndex(
+        node => node === target.element ||
+          (node && node._groupElementOwner === target.element)
+      );
       if (targetIndex < 0) {
         return false;
       }
-      return path.slice(0, targetIndex + 1).some(node =>
+      return path.slice(0, targetIndex + 1)
+        .map(node => (node && node._groupElementOwner) || node)
+        .some(node =>
         node &&
         node !== this &&
         node.tagName === "GROUP-ELEMENT" &&
@@ -623,7 +682,7 @@ customElements.define(
     }
 
     getDragAxes(config) {
-      if (config.type === "conditional") {
+      if (config.type === "conditional" || config.type === "group") {
         return undefined;
       }
       const style = config.style || {};
@@ -869,6 +928,7 @@ customElements.define(
             action,
             collection: target.collection,
             index: target.index,
+            descendants: target.descendants,
             position
           }
         })

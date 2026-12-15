@@ -88,7 +88,18 @@ class GroupElementEditor extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
-    this.render();
+    if (!this.shadowRoot.firstChild) {
+      this.render();
+      return;
+    }
+    // Keep the YAML editor mounted when Home Assistant refreshes the preview.
+    this.shadowRoot
+      .querySelectorAll(
+        "ha-form, hui-picture-elements-card-row-editor, hui-sub-element-editor, group-element-editor"
+      )
+      .forEach(editor => {
+        editor.hass = hass;
+      });
   }
 
   setConfig(config) {
@@ -138,10 +149,12 @@ class GroupElementEditor extends HTMLElement {
 
   announceDragEditing(active = true) {
     if (!this._config) return;
+    active = active && !this._showGroupYaml;
     const detail = {
       active,
       sessionId: this._dragSessionId,
       config: clone(this._config),
+      hovered: active ? this._hoveredElement : undefined,
       selected:
         active && this._editing && this._editing.collection
           ? {
@@ -178,6 +191,14 @@ class GroupElementEditor extends HTMLElement {
     if (detail.sessionId !== this._dragSessionId) {
       return;
     }
+    if (detail.collection === "group") {
+      if (detail.action === "select" && this._editing) {
+        this._editing = undefined;
+        this.render();
+        this.announceDragEditing();
+      }
+      return;
+    }
     if (detail.collection === "elements_pos") {
       if (detail.action !== "move" || !detail.position) return;
       this.recordDrag(
@@ -209,7 +230,8 @@ class GroupElementEditor extends HTMLElement {
         collection: detail.collection,
         index: detail.index,
         type: "element",
-        elementConfig
+        elementConfig,
+        descendants: detail.descendants
       };
       this.render();
       this.announceDragEditing();
@@ -362,7 +384,12 @@ class GroupElementEditor extends HTMLElement {
 
   render() {
     if (!this.shadowRoot || !this._config || !this._hass) return;
+    this.clearElementHover();
     this.shadowRoot.replaceChildren(this.createStyles());
+    if (this._showGroupYaml) {
+      this.renderGroupYaml();
+      return;
+    }
     if (this._editing) {
       this.renderSubElementEditor();
       return;
@@ -431,6 +458,44 @@ class GroupElementEditor extends HTMLElement {
     );
     field.appendChild(input);
     this.shadowRoot.appendChild(field);
+    this.shadowRoot.appendChild(this.createYamlToggle("Edit group YAML"));
+  }
+
+  createYamlToggle(label) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.addEventListener("click", () => {
+      this.flushScheduledEmit();
+      this._showGroupYaml = !this._showGroupYaml;
+      this.render();
+      this.announceDragEditing();
+    });
+    return button;
+  }
+
+  renderGroupYaml() {
+    const editor = document.createElement("ha-yaml-editor");
+    editor.defaultValue = clone(this._config);
+    const error = document.createElement("p");
+    error.setAttribute("role", "status");
+    editor.addEventListener("value-changed", event => {
+      event.stopPropagation();
+      const config = event.detail.value;
+      if (!config || config.type !== "custom:group-element" ||
+          !Array.isArray(config.elements) ||
+          (config.toggle_area_elements != null &&
+            !Array.isArray(config.toggle_area_elements))) {
+        error.textContent = "Use type: custom:group-element and valid element lists.";
+        return;
+      }
+      error.textContent = "";
+      if (serializeConfig(config) === serializeConfig(this._config)) return;
+      this.clearDragHistory();
+      this._config = clone(config);
+      this.scheduleEmit();
+    });
+    this.shadowRoot.append(this.createYamlToggle("Back to visual editor"), editor, error);
   }
 
   renderMode(mode) {
@@ -707,6 +772,22 @@ class GroupElementEditor extends HTMLElement {
       const style = document.createElement("style");
       style.textContent = "h3 { display: none !important; }";
       editor.shadowRoot.appendChild(style);
+      editor.shadowRoot.querySelectorAll(".remove-icon").forEach(remove => {
+        const button = document.createElement("ha-icon-button");
+        button.className = "remove-icon";
+        button.label = "Highlight element";
+        button.title = button.label;
+        const icon = document.createElement("ha-icon");
+        icon.icon = "mdi:crosshairs";
+        button.appendChild(icon);
+        button.addEventListener("pointerenter", event => {
+          if (event.pointerType === "touch" || !Number.isInteger(remove.index)) return;
+          this._hoveredElement = { collection, index: remove.index };
+          this.announceDragEditing();
+        });
+        button.addEventListener("pointerleave", () => this.clearElementHover());
+        remove.before(button);
+      });
     });
     editor.addEventListener("elements-changed", event => {
       event.stopPropagation();
@@ -726,6 +807,12 @@ class GroupElementEditor extends HTMLElement {
     });
     section.appendChild(editor);
     this.shadowRoot.appendChild(section);
+  }
+
+  clearElementHover() {
+    if (!this._hoveredElement) return;
+    this._hoveredElement = undefined;
+    this.announceDragEditing();
   }
 
   renderAdvanced(mode) {
@@ -885,20 +972,50 @@ class GroupElementEditor extends HTMLElement {
   }
 
   renderSubElementEditor() {
+    if (this._editing.elementConfig.type === "custom:group-element") {
+      const back = document.createElement("button");
+      back.type = "button";
+      back.textContent = "Back to parent group";
+      back.addEventListener("click", () => this.closeSubElementEditor());
+      const editor = document.createElement("group-element-editor");
+      editor.hass = this._hass;
+      editor.setConfig(this._editing.elementConfig);
+      const [next, ...descendants] = this._editing.descendants || [];
+      if (next) {
+        editor.handleDragAction({
+          detail: {
+            ...next,
+            descendants,
+            sessionId: editor._dragSessionId,
+            action: "select"
+          }
+        });
+      }
+      editor.addEventListener("config-changed", event => {
+        event.stopPropagation();
+        this.updateEditedElement(event.detail.config);
+      });
+      this.shadowRoot.append(back, editor);
+      return;
+    }
     const editor = document.createElement("hui-sub-element-editor");
     editor.hass = this._hass;
     editor.config = this._editing;
     editor.addEventListener("go-back", event => {
       event.stopPropagation();
-      this._editing = undefined;
-      this.render();
-      this.announceDragEditing();
+      this.closeSubElementEditor();
     });
     editor.addEventListener("config-changed", event => {
       event.stopPropagation();
       this.updateEditedElement(event.detail.config);
     });
     this.shadowRoot.appendChild(editor);
+  }
+
+  closeSubElementEditor() {
+    this._editing = undefined;
+    this.render();
+    this.announceDragEditing();
   }
 
   updateEditedElement(elementConfig) {
