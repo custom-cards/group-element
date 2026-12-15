@@ -29,6 +29,9 @@
     ],
     [
       "@babel/plugin-transform-template-literals"
+    ],
+    [
+      "./babel-plugin-wrap-iife.js"
     ]
   ]
 }
