@@ -19,7 +19,7 @@
   "license": "Apache-2.0",
   "dependencies": {
     "deep-clone-simple": "^1.1.1",
-    "lit-element": "^2.0.1"
+    "lit-element": "^4.2.2"
   },
   "devDependencies": {
     "@babel/cli": "^7.29.20",
