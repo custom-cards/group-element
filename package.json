@@ -46,5 +46,9 @@
     "babel": "babel dist/group-element-bundle.js --out-file dist/group-element-bundle.js",
     "lint": "eslint src --ext .js",
     "watch": "rollup -c --watch"
+  },
+  "overrides": {
+    "tmp": "0.2.6",
+    "flatted": "3.4.2"
   }
 }
