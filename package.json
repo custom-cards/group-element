@@ -48,7 +48,7 @@
     "watch": "rollup -c --watch"
   },
   "overrides": {
-    "tmp": "0.2.6",
+    "tmp": "0.2.7",
     "flatted": "3.4.2"
   }
 }
